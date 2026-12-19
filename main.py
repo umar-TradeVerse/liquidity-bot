@@ -14,6 +14,7 @@ import pytz
 from core.state import BotState, DailyLevel, SYMBOLS
 from core.strategy import StrategyEngine
 from core.paper_exchange import PAPER, TRADING_MODE, PaperExchange
+from core.smc_engine import ENTRY_MODEL, SmcEngine
 from core.monitor import MarketMonitor
 from core import persistence, ops_reports
 from core.command_listener import run_command_listener
@@ -105,7 +106,10 @@ async def main():
     if PAPER:
         telegram.prefix = "📝 PAPER — "
     state = BotState()
-    engine = StrategyEngine(coindcx, state)
+    # 2026-12-19: ENTRY_MODEL=classic keeps the original sweep->trigger->confirm
+    # engine; smc1-4 use the sweep/BOS/retest/FVG model (core/smc_engine.py).
+    engine = StrategyEngine(coindcx, state) if ENTRY_MODEL == "classic" else SmcEngine(coindcx, state)
+    logger.info(f"Entry model: {ENTRY_MODEL}")
     monitor = MarketMonitor(coindcx, engine, state, telegram)
     # Test connections
     if not await telegram.test_connection():

@@ -596,10 +596,12 @@ class ExecutionMixin:
                 tp_price = getattr(signal, 'target', None) or (signal.pdh if signal.side == 'BUY' else signal.pdl)
                 from core import simple_mode
                 if simple_mode.ON and not getattr(signal, 'simple_exit', False):
-                    # 2026-10-05 SIMPLE_MODE: fixed 1.5R target, set on the exchange
+                    # 2026-10-05 SIMPLE_MODE: fixed 1.5R target, set on the exchange.
+                    # 2026-12-19: an SMC signal carries its own tier target (1:2 / 1:3).
                     _r = abs(signal.entry_price - signal.sl_price)
-                    tp_price = (signal.entry_price + simple_mode.TP_R * _r if signal.side == 'BUY'
-                                else signal.entry_price - simple_mode.TP_R * _r)
+                    _tp_r = getattr(signal, 'tp_r', None) or simple_mode.TP_R
+                    tp_price = (signal.entry_price + _tp_r * _r if signal.side == 'BUY'
+                                else signal.entry_price - _tp_r * _r)
                 opened_at_ist = datetime.now(IST).isoformat()
                 risk = abs(signal.entry_price - signal.sl_price)
 
@@ -609,6 +611,8 @@ class ExecutionMixin:
                       "side": signal.side, "entry": signal.entry_price,
                       "sl": signal.sl_price, "live_sl": signal.sl_price,
                       "breakeven_moved": False,
+                      # SMC tiers run stop -> target with no breakeven move (as in the reel)
+                      "be_done": bool(getattr(signal, "no_breakeven", False)),
                       "breakeven_stage1_moved": False,
                       "tp": tp_price,
                       "simple_exit": getattr(signal, "simple_exit", False),

@@ -68,3 +68,25 @@ None is positive in both halves. NY AM is the only one with a positive average R
 both halves (+0.14 / +0.12) but fees take it to about break-even (2nd half −₹1,241);
 with 8 variants tested, one near-miss is expected by chance. NY PM (23:00–01:30 IST
 summer) lies entirely outside the bot's 05:30–23:00 IST entry hours.
+
+## SMC entry model — sweep / BOS / retest / FVG (tested 19 Dec 2026)
+
+From the owner's reel. `--entry-model smc1|smc2|smc3|smc4`, stop via
+`--set core.smc_engine:SMC_STOP=tight|sweep`. Main strategy only, spot signals,
+futures fills/exits, fees incl., 6 Oct 2025 – 18 Dec 2026, halves split 9 May 2026.
+
+| Model | Trades | Total | 1st half | 2nd half | Middle third | Fees per trade |
+|---|---|---|---|---|---|---|
+| Classic (sweep → trigger → confirm, 1.5R) | 457 | −₹23,667 | −₹6,372 | −₹17,296 | −₹2,236 | 0.10R |
+| T1 sweep, 1:2 | 1,165 | −₹64,711 | −₹26,948 | −₹37,763 | −₹19,345 | 0.22R |
+| T2 + BOS, 1:2 | 348 | −₹12,520 | −₹9,435 | −₹3,085 | −₹4,808 | 0.07R |
+| T3 + retest, tight stop | 405 | −₹4,647 | −₹4,488 | −₹159 | +₹1,967 | 0.24R |
+| T4 + FVG, tight stop | 213 | −₹5,836 | −₹2,724 | −₹3,111 | −₹658 | 0.21R |
+| **T3, stop at sweep extreme (deployed default)** | 241 | **+₹4,095** | +₹1,315 | +₹2,779 | −₹5,975 | 0.07R |
+| T4, stop at sweep extreme | 158 | +₹1,143 | −₹4,518 | +₹5,661 | −₹2,859 | 0.08R |
+
+T3 + sweep stop passes both halves only narrowly, loses the middle third, and is
+unstable to nearby settings (BOS window 12 → +₹360 with H1 −₹10,118; 20 → +₹11,803;
+lookback 6/12 → −₹5.2k; sweep depth 0.3% → −₹8,557). About break-even: not a proven
+edge. Adding the Liquidity Map makes it worse (+₹548). Tight stops (as drawn in the
+reel) make fees ~0.22R per trade and lose at every tier.

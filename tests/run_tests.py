@@ -24,7 +24,7 @@ os.environ["PERSIST_DIR"] = tempfile.mkdtemp(prefix="bot_tests_")
 os.environ.setdefault("TRADE_SIZE_USD", "75")
 for k in ("COINDCX_API_KEY", "COINDCX_API_SECRET", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
     os.environ.setdefault(k, "test")
-for k in ("POOL_EQUAL_MODE", "POOL_SESSION_MODE", "LIQMAP_MODE", "TRADING_MODE", "CANDLE_SOURCE", "BOOK_RECORDER"):
+for k in ("POOL_EQUAL_MODE", "POOL_SESSION_MODE", "LIQMAP_MODE", "TRADING_MODE", "CANDLE_SOURCE", "BOOK_RECORDER", "ENTRY_MODEL", "SMC_STOP"):
     os.environ.pop(k, None)
 
 RESULTS = []
@@ -1569,6 +1569,115 @@ def overnight_polls_every_coin_but_never_enters():
         M.POLL_INTERVAL_SECONDS, M.persistence.save_state = orig_poll, orig_save
     check(calls["recorded"] == set(M.SYMBOLS), f"every coin polled overnight: {sorted(calls['recorded'])}")
     check(calls["engine"] == 0 and calls["handled"] == 0, "no strategy, no entries overnight")
+
+
+# ── SMC entry model (2026-12-19, owner's reel) ─────────────────────────
+def _smc_candles(retest):
+    """The reel's long: range under 104, sweep below PDL 100, rally that breaks
+    the range high (BOS) leaving an FVG 102-103, then `retest`."""
+    k = lambda o, h, l, c: {"open": o, "high": h, "low": l, "close": c}
+    cs = [k(102, 104, 101, 103) if i % 2 else k(103, 103.5, 101.5, 102) for i in range(10)]
+    cs += [k(101.5, 101.5, 99.5, 100.5),       # sweep: 0.5% below PDL, closes back above
+           k(100.5, 102, 100.2, 101.8),
+           k(101.8, 103.5, 101.6, 103.3),
+           k(103.3, 106, 103.0, 105.8),          # BOS: close above range high 104; FVG 102-103
+           retest]
+    for i, c in enumerate(cs):
+        c["time"] = (i + 1) * 900000
+    return cs
+
+
+def _smc_run(tier, candles, mirror=False, stop="tight"):
+    import core.smc_engine as SE
+    from core.smc_engine import SmcEngine
+    SE.SMC_STOP = stop
+    from core.state import BotState, DailyLevel
+    st = BotState(); st.levels["SOLUSD"] = DailyLevel(pdh=120.0, pdl=100.0)
+    if mirror:   # same chart flipped around 110: PDH 120 <-> PDL 100, a SHORT setup
+        candles = [{"open": 220 - c["open"], "high": 220 - c["low"], "low": 220 - c["high"],
+                    "close": 220 - c["close"], "time": c["time"]} for c in candles]
+    eng = SmcEngine(None, st, tier=tier)
+    out = []
+    for i, c in enumerate(candles):
+        sig = eng.process_candle("SOLUSD", c)
+        if sig:
+            out.append((i, sig))
+    return out
+
+
+@test
+def smc_tiers_fire_where_the_reel_says():
+    fvg_retest = {"open": 105.8, "high": 106, "low": 102.8, "close": 103.5}
+    level_retest = {"open": 105.8, "high": 106, "low": 103.9, "close": 104.6}
+    t1 = _smc_run(1, _smc_candles(fvg_retest))
+    check(len(t1) == 1 and t1[0][0] == 10 and t1[0][1].entry_price == 100.5 and t1[0][1].sl_price == 99.5
+          and t1[0][1].tp_r == 2.0, f"tier 1: sweep candle close, stop at sweep low, 1:2 — {t1}")
+    t2 = _smc_run(2, _smc_candles(fvg_retest))
+    check(len(t2) == 1 and t2[0][0] == 13 and t2[0][1].entry_price == 105.8 and t2[0][1].sl_price == 99.5,
+          f"tier 2: BOS candle close, stop at sweep low — {t2}")
+    t3 = _smc_run(3, _smc_candles(level_retest))
+    check(len(t3) == 1 and t3[0][0] == 14 and t3[0][1].entry_price == 104.6 and t3[0][1].sl_price == 103.9
+          and t3[0][1].tp_r == 3.0, f"tier 3: retest of the broken range high, tight stop, 1:3 — {t3}")
+    check(_smc_run(3, _smc_candles(fvg_retest)) == [], "tier 3: a close back below the level is no retest")
+    t4 = _smc_run(4, _smc_candles(fvg_retest))
+    check(len(t4) == 1 and t4[0][0] == 14 and t4[0][1].entry_price == 103.5 and t4[0][1].sl_price == 102.0
+          and t4[0][1].side == "BUY" and t4[0][1].no_breakeven,
+          f"tier 4: retest INTO the FVG 102-103, stop below the FVG, 1:3, no breakeven — {t4}")
+    check(_smc_run(4, _smc_candles(level_retest)) == [], "tier 4: no entry unless price trades into the FVG")
+
+
+@test
+def smc_short_mirrors_long_and_needs_bos():
+    fvg_retest = {"open": 105.8, "high": 106, "low": 102.8, "close": 103.5}
+    s4 = _smc_run(4, _smc_candles(fvg_retest), mirror=True)
+    check(len(s4) == 1 and s4[0][1].side == "SELL" and abs(s4[0][1].entry_price - 116.5) < 1e-9
+          and abs(s4[0][1].sl_price - 118.0) < 1e-9, f"short = exact mirror of the long — {s4}")
+    no_bos = _smc_candles(fvg_retest)
+    no_bos[13] = {"open": 103.3, "high": 103.9, "low": 103.0, "close": 103.8, "time": no_bos[13]["time"]}
+    no_bos[14] = {"open": 103.8, "high": 103.9, "low": 102.8, "close": 103.5, "time": no_bos[14]["time"]}
+    for tier in (2, 3, 4):
+        check(_smc_run(tier, no_bos) == [], f"tier {tier}: no break of structure, no trade")
+
+
+@test
+def smc_defaults_and_sweep_stop():
+    import core.smc_engine as SE
+    import importlib
+    importlib.reload(SE)
+    check(SE.ENTRY_MODEL == "smc3" and SE.SMC_STOP == "sweep",
+          f"defaults: tier 3 with the stop at the sweep extreme (got {SE.ENTRY_MODEL}/{SE.SMC_STOP})")
+    level_retest = {"open": 105.8, "high": 106, "low": 103.9, "close": 104.6}
+    t3 = _smc_run(3, _smc_candles(level_retest), stop="sweep")
+    check(len(t3) == 1 and t3[0][1].sl_price == 99.5, f"sweep stop = the sweep low 99.5 — {t3}")
+
+
+@test
+def smc_order_uses_tier_target_and_no_breakeven():
+    m = make_monitor(symbol="SOLUSD", pdh=120.0, pdl=100.0)
+    from core.strategy import Signal
+    sig = Signal("SOLUSD", "BUY", 103.5, 102.0, 120.0, 100.0, swept_level=100.0)
+    sig.tp_r, sig.no_breakeven = 3.0, True
+    run(m._handle_signal(sig))
+    tr = m._trailing["SOLUSD"]
+    check(abs(tr["tp"] - 108.0) < 1e-9 and abs(m.coindcx.tp - 108.0) < 1e-9,
+          f"1:3 target on the exchange: {tr['tp']}")
+    check(tr["be_done"] is True, "SMC trades never move the stop to breakeven")
+
+
+@test
+def smc_windows_count_time_not_history_position():
+    # Regression: windows were counted by position in a rolling 64-candle
+    # history, which stops moving once full -- setups never expired.
+    k = lambda o, h, l, c: {"open": o, "high": h, "low": l, "close": c}
+    cs = [k(102, 104, 101, 103) if i % 2 else k(103, 103.5, 101.5, 102) for i in range(70)]
+    cs += [k(101.5, 101.5, 99.5, 100.5)]                          # sweep
+    cs += [k(100.6, 101.0, 100.4, 100.8) for _ in range(20)]      # 20 quiet candles: > BOS_WINDOW
+    cs += [k(100.8, 106, 100.7, 105.8)]                           # late "BOS"
+    for i, c in enumerate(cs):
+        c["time"] = (i + 1) * 900000
+    check(_smc_run(2, cs) == [], "a BOS after the 16-candle window must not trade")
+    early = cs[:72] + [k(100.8, 106, 100.7, 105.8) | {"time": 73 * 900000}]
+    check(len(_smc_run(2, early)) == 1, "a BOS inside the window still trades (history already full)")
 
 
 # ── runner ─────────────────────────────────────────────────────────────

@@ -39,6 +39,8 @@ ap.add_argument("--kz-filter", action="store_true",
                 help="main strategy: only trade sweeps that started inside a TFO killzone (ASIA/LNDN/NYAM/NYPM)")
 ap.add_argument("--target", choices=["1.5R", "weekly"], default="1.5R",
                 help="weekly = take profit at the opposite PWH/PWL when it is beyond 1.5R, else 1.5R")
+ap.add_argument("--entry-model", default="classic", choices=["classic", "smc1", "smc2", "smc3", "smc4"],
+                help="main-strategy entry model (core/smc_engine.py for smc1-4)")
 ap.add_argument("--set", action="append", default=[], help="override module constant: module:NAME=value")
 args = ap.parse_args()
 
@@ -56,6 +58,7 @@ from core.strategy import StrategyEngine, _classify_day  # noqa: E402
 from core.agents import risk_agent as ra, context_agent  # noqa: E402
 from core.agents.risk_agent import RiskAgent  # noqa: E402
 from core.agents.liquidity_map_agent import LiquidityMapAgent  # noqa: E402
+from core import smc_engine  # noqa: E402  (loaded early so --set core.smc_engine:... works)
 from core.trading_common import (MAX_CONCURRENT_POSITIONS, TRADE_LEVERAGE,  # noqa: E402
                                  SL_RISK_FULL_SIZE_MAX_INR, SL_RISK_STAGED_MAX_INR,
                                  STABILITY_MAX_COUNTER_CONFIRMS, SYMBOLS)
@@ -176,7 +179,10 @@ armed_kz = {}       # (sym, side) -> killzone the current sweep was armed in
 
 # ── bot objects ───────────────────────────────────────────────────────
 state = BotState()
-engine = StrategyEngine(None, state)
+if args.entry_model == "classic":
+    engine = StrategyEngine(None, state)
+else:
+    engine = smc_engine.SmcEngine(None, state, tier=int(args.entry_model[-1]))
 risk = RiskAgent()
 risk.realised_usd, risk.seen, risk.day_dir = 0.0, [], {}
 liq = LiquidityMapAgent(None, store=object())
@@ -301,7 +307,8 @@ def handle(sig, t, strategy):
     qty = margin * TRADE_LEVERAGE / sig.entry_price
     if strategy == "main":
         r = abs(sig.entry_price - sig.sl_price)
-        tp = sig.entry_price + simple_mode.TP_R * r if sig.side == "BUY" else sig.entry_price - simple_mode.TP_R * r
+        tp_r = getattr(sig, "tp_r", None) or simple_mode.TP_R
+        tp = sig.entry_price + tp_r * r if sig.side == "BUY" else sig.entry_price - tp_r * r
         if args.target == "weekly":
             w = prev_period(weekly[sym], _week, SIM_DAY[0], 600)
             if w:
@@ -318,7 +325,8 @@ def handle(sig, t, strategy):
     fx = EX.get(sym, {}).get(t)
     fill = fx["close"] if fx else sig.entry_price
     open_tr[sym] = dict(strategy=strategy, side=sig.side, entry=sig.entry_price, fill=fill, sl=sig.sl_price,
-                        live_sl=sig.sl_price, tp=tp, qty=qty, size=tier, n=0, be=False,
+                        live_sl=sig.sl_price, tp=tp, qty=qty, size=tier, n=0,
+                        be=bool(getattr(sig, "no_breakeven", False)),
                         inv=getattr(sig, "invalidate_level", None), t_open=t, day=SIM_DAY[0])
     return "trade"
 

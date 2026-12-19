@@ -18,7 +18,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 # Only these settings may ever be shown. Keys/secrets/tokens are never listed.
 SETTINGS_SHOWN = (
-    "TRADING_MODE", "CANDLE_SOURCE", "BOOK_RECORDER", "TRADE_SIZE_USD", "SIMPLE_MODE", "POOL_EQUAL_MODE", "POOL_SESSION_MODE",
+    "TRADING_MODE", "ENTRY_MODEL", "SMC_STOP", "CANDLE_SOURCE", "BOOK_RECORDER", "TRADE_SIZE_USD", "SIMPLE_MODE", "POOL_EQUAL_MODE", "POOL_SESSION_MODE",
     "LIQMAP_MODE", "LIQMAP_MIN_SWEEP_PCT", "BREAKOUT_MODE", "OBI_EXIT_MODE",
     "EARLY_FAILURE_MODE", "ORDERFLOW_SKIP", "USD_INR_RATE", "DEBUG",
 )
@@ -90,6 +90,15 @@ def status_text(monitor=None) -> str:
     return "\n".join(lines)
 
 
+def _entry_model() -> str:
+    from core.smc_engine import ENTRY_MODEL, SMC_STOP, TIER_RR
+    if ENTRY_MODEL == "classic":
+        return "classic (sweep -> trigger -> confirm, 1.5R)"
+    t = int(ENTRY_MODEL[-1])
+    names = {1: "sweep", 2: "sweep + BOS", 3: "sweep + BOS + retest", 4: "sweep + BOS + retest + FVG"}
+    return f"SMC tier {t}: {names[t]}, 1:{TIER_RR[t]:g}" + (f", stop {SMC_STOP}" if t >= 3 else "")
+
+
 def _candle_source() -> str:
     from exchange.coindcx import CANDLE_SOURCE
     return CANDLE_SOURCE
@@ -110,6 +119,7 @@ def settings_text() -> str:
               f"Trading: {TRADING_MODE.upper()}"
               f"{' — simulated, no real orders' if TRADING_MODE == 'paper' else ' — real orders'}",
               f"Price data: {_candle_source().upper()} candles + order book",
+              f"Entry model: {_entry_model()}",
               f"Simple mode: {'ON' if simple_mode.ON else 'OFF'} — entry delay "
               f"{S.ENTRY_DELAY_CANDLES} candle(s), target {simple_mode.TP_R}R",
               f"Min sweep depth (main strategy): {S.MIN_LIQUIDITY_SWEEP_PCT * 100:.2f}% "

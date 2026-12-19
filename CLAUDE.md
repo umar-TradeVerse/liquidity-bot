@@ -88,7 +88,8 @@ core/execution.py          orders, SL/TP, exits, reconciliation, close logging
 core/trade_manager.py      exit checks; SIMPLE-mode manager (_simple_manage); OBI watch
 core/paper_exchange.py     TRADING_MODE switch + PaperExchange (simulated account calls)
 core/trading_common.py     shared constants/helpers (re-exported by monitor.py)
-core/strategy.py           MAIN strategy: PDH/PDL sweep -> trigger -> confirm -> delayed entry
+core/strategy.py           CLASSIC main strategy: PDH/PDL sweep -> trigger -> confirm -> delayed entry
+core/smc_engine.py         SMC main strategy (default since 19 Dec 2026): PDH/PDL sweep -> BOS -> retest (-> FVG)
 core/simple_mode.py        SIMPLE_MODE switch (default ON)
 core/state.py              BotState, DailyLevel
 core/persistence.py        state snapshot (+ last candle per symbol) + trades.jsonl (tagged mode)
@@ -136,6 +137,8 @@ deeper level. Skips Context. **Replay says it loses even before fees** (§6).
 | Variable | Values | Meaning |
 |---|---|---|
 | `TRADING_MODE` | `live` (default if unset) / `paper` | paper = every account call simulated, signed requests blocked; market data live. **Any other value = paper** (typo-safe). Paper P&L counts toward the halt; pattern memory learns from paper trades. |
+| `ENTRY_MODEL` | `smc3` (default) / `smc1`/`smc2`/`smc4` / `classic` | main-strategy entry model. smc tiers from the owner's reel: 1 sweep 1:2, 2 +BOS 1:2, 3 +retest 1:3, 4 +retest into FVG 1:3; no breakeven move. Replay: smc3 + sweep stop ≈ break-even (+₹4,095, middle third −₹5,975, unstable to settings) — **not a proven edge**; classic −₹23,667. |
+| `SMC_STOP` | `sweep` (default) / `tight` | stop for tiers 3–4: sweep extreme, or tight below the retest candle / FVG (as drawn in the reel; fees ≈0.22R/trade, loses) |
 | `CANDLE_SOURCE` | `spot` (default) / `futures` | price feed for signals + OBI order book. Bot trades futures but has always read the spot (`B-`) feed. **futures replayed worse in both halves — not adopted.** |
 | `BOOK_RECORDER` | on (default) / off | log-only: every ~15 s, for coins within 1% of PDH/PDL or a Liquidity Map level, saves the 50-level futures book to `PERSIST_DIR/orderbook/YYYY-MM-DD.jsonl.gz` (~700 B/snapshot, kept 45 days). Started 6 Nov 2026 for the wall-hunt research (§8). Runs 24/7: overnight (23:00–05:30 IST) every coin is still polled for candles + books, but the strategy and sub-agents never run. |
 | `SIMPLE_MODE` | on (default) / off | |
