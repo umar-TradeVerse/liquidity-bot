@@ -899,7 +899,7 @@ def all_strategies_default_live():
     import core.agents.liquidity_map_agent as LM
     from core.agents.pattern_agent import PATTERN_VETO_ENABLED
     check(POOL_MODES == {"EQUAL": "live", "SESSION": "live"}, f"pool modes {POOL_MODES}")
-    check(LM.LIQMAP_MODE == "live", f"liquidity map mode {LM.LIQMAP_MODE}")
+    check(LM.LIQMAP_MODE == "off", f"liquidity map is OFF by default since 2026-12-20 (got {LM.LIQMAP_MODE})")
     check(PATTERN_VETO_ENABLED is False, "pattern agent must stay advisory")
     import core.agents.breakout_agent as B
     check(B.BREAKOUT_MODE == "paper", f"breakout agent must default to PAPER (got {B.BREAKOUT_MODE})")
@@ -1511,10 +1511,21 @@ def monitor_feeds_recorder_its_levels():
     seen = []
     m.books = type("B", (), {"maybe_record": lambda self, *a: seen.append(a)})()
     m.liqmap = type("L", (), {"levels": {"ETHUSD": [{"k": "high", "p": 2710.0}]}})()
+    import core.agents.liquidity_map_agent as LM
     run(m._process_symbol("ETHUSD"))
     check(seen and seen[0][0] == "ETHUSD" and seen[0][1] == 2700.0
-          and seen[0][2] == [("PDH", 2743.0), ("PDL", 2600.0), ("LM-high", 2710.0)],
-          f"every poll hands the recorder the close and all tracked levels: {seen}")
+          and seen[0][2] == [("PDH", 2743.0), ("PDL", 2600.0)],
+          f"Liquidity Map off: the recorder gets PDH/PDL only, never its stale levels: {seen}")
+    LM.LIQMAP_MODE = "live"
+    try:
+        m2, _ = _candle_monitor([_c(900000)])
+        m2.books, m2.liqmap = m.books, m.liqmap
+        seen.clear()
+        run(m2._process_symbol("ETHUSD"))
+    finally:
+        LM.LIQMAP_MODE = "off"
+    check(seen and seen[0][2] == [("PDH", 2743.0), ("PDL", 2600.0), ("LM-high", 2710.0)],
+          f"Liquidity Map live: its levels are tracked too: {seen}")
 
 
 @test

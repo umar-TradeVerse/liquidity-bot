@@ -32,7 +32,9 @@ Backtest (10 weeks, 8 symbols, 75 USDT, fees, SL/target exits only):
 Hit rate is low (~19%): many small losses, fewer large wins.
 
 Level memory is saved to PERSIST_DIR/liquidity_map.json so a restart keeps
-every level's history. Mode: LIQMAP_MODE = live / off (default live).
+every level's history. Mode: LIQMAP_MODE = live / off (default OFF since
+2026-12-20: replays lose in both halves, even before fees, and it made the
+SMC model worse when run alongside it -- scripts/replay/README.md).
 """
 import json
 import os
@@ -44,7 +46,7 @@ from core.candle_store import CandleStore
 
 logger = setup_logger("liquidity_map")
 
-LIQMAP_MODE = os.getenv("LIQMAP_MODE", "live").strip().lower()
+LIQMAP_MODE = os.getenv("LIQMAP_MODE", "off").strip().lower()
 SWING = 8            # 2 hours each side on 15m = a MAJOR swing
 MAX_AGE = 480        # 5 days of 15m candles
 MIN_RESPECTED = 2

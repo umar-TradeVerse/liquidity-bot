@@ -128,6 +128,8 @@ tests/run_tests.py         58 tests, plain Python. Run: python tests/run_tests.p
 Swing highs/lows (2 h each side, 5 days), trades sweeps of levels respected ≥ 2× with depth ≥ 0.30%;
 target next opposite level (≥ 1R); exit on a close back through the level or hard stop at the next
 deeper level. Skips Context. **Replay says it loses even before fees** (§6).
+**OFF by default since 20 Dec 2026** (`LIQMAP_MODE=off`; owner's decision so paper results show the SMC
+model alone). The order-book recorder then tracks PDH/PDL only.
 
 ### Risk
 `USD_INR_RATE=99.51`; stop risk ≤ ₹800 full size, ₹800–1,300 half, > ₹1,300 skip; daily loss halt

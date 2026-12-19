@@ -96,7 +96,8 @@ class MarketMonitor(ExecutionMixin, TradeManagerMixin):
         lv = self.state.get_level(symbol)
         if lv is not None:
             out += [("PDH", lv.pdh), ("PDL", lv.pdl)]
-        liq = getattr(self, "liqmap", None)
+        from core.agents import liquidity_map_agent as _lm
+        liq = getattr(self, "liqmap", None) if _lm.LIQMAP_MODE == "live" else None   # off: its levels go stale
         for v in (getattr(liq, "levels", {}) or {}).get(symbol, []) if liq else []:
             out.append(("LM-" + v.get("k", "?"), v.get("p")))
         return out
