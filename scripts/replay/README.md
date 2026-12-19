@@ -90,3 +90,26 @@ unstable to nearby settings (BOS window 12 → +₹360 with H1 −₹10,118; 20 
 lookback 6/12 → −₹5.2k; sweep depth 0.3% → −₹8,557). About break-even: not a proven
 edge. Adding the Liquidity Map makes it worse (+₹548). Tight stops (as drawn in the
 reel) make fees ~0.22R per trade and lose at every tier.
+
+### Relaxed rules (owner, 20 Dec 2026) — `--set core.smc_engine:SMC_RULES=relaxed`
+
+Any sweep beyond PDL/PDH (no 0.2% minimum); structure = last swing high/low
+(above/below 2 candles each side); no BOS/retest time windows (valid until the
+05:30 IST reset); a deeper sweep restarts the setup instead of cancelling it.
+
+| Model | Trades | Total | 1st half | 2nd half | Thirds | Ex-crash |
+|---|---|---|---|---|---|---|
+| Strict T3, sweep stop (was live) | 241 | +₹4,095 | +₹1,315 | +₹2,779 | +1,960 / −5,975 / +8,110 | +₹990 |
+| Relaxed T2 | 225 | +₹378 | −₹3,009 | +₹3,387 | | |
+| Relaxed T3, sweep stop | 169 | +₹3,255 | −₹2,652 | +₹5,907 | | |
+| Relaxed T3, tight stop | 417 | −₹11,582 | −₹4,568 | −₹7,014 | | |
+| **Relaxed T4, sweep stop (deployed 20 Dec)** | 157 | **+₹19,214** | +₹2,695 | +₹16,519 | +1,721 / +7,658 / +9,834 | +₹24,058 |
+| Relaxed T4, tight stop | 252 | +₹988 | −₹2,679 | +₹3,668 | | |
+| Relaxed T4, sweep stop, swing size 1 | 181 | +₹13,443 | −₹4,057 | +₹17,500 | | |
+| Relaxed T4, sweep stop, swing size 3 | 123 | +₹14,745 | −₹261 | +₹15,006 | | |
+
+Best result so far, but not proven: nearby swing sizes lose the first half,
+8 of 15 months lose, Sep 2026 alone is +₹13,326, and without its 10 best trades
+the total is −₹1,528. One trade (KAITO long, 10 Feb 2026) traced candle by candle
+against the raw data: sweep 0.3058 < PDL 0.3077, swing high 0.3139, BOS close
+0.3161, FVG 0.3079–0.3126, retest close 0.3131 → entry 0.3131, SL 0.3058, 3R target hit.

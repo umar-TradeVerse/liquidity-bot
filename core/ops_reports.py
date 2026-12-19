@@ -18,7 +18,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 # Only these settings may ever be shown. Keys/secrets/tokens are never listed.
 SETTINGS_SHOWN = (
-    "TRADING_MODE", "ENTRY_MODEL", "SMC_STOP", "CANDLE_SOURCE", "BOOK_RECORDER", "TRADE_SIZE_USD", "SIMPLE_MODE", "POOL_EQUAL_MODE", "POOL_SESSION_MODE",
+    "TRADING_MODE", "ENTRY_MODEL", "SMC_STOP", "SMC_RULES", "CANDLE_SOURCE", "BOOK_RECORDER", "TRADE_SIZE_USD", "SIMPLE_MODE", "POOL_EQUAL_MODE", "POOL_SESSION_MODE",
     "LIQMAP_MODE", "LIQMAP_MIN_SWEEP_PCT", "BREAKOUT_MODE", "OBI_EXIT_MODE",
     "EARLY_FAILURE_MODE", "ORDERFLOW_SKIP", "USD_INR_RATE", "DEBUG",
 )
@@ -91,12 +91,13 @@ def status_text(monitor=None) -> str:
 
 
 def _entry_model() -> str:
-    from core.smc_engine import ENTRY_MODEL, SMC_STOP, TIER_RR
+    from core.smc_engine import ENTRY_MODEL, SMC_STOP, SMC_RULES, TIER_RR
     if ENTRY_MODEL == "classic":
         return "classic (sweep -> trigger -> confirm, 1.5R)"
     t = int(ENTRY_MODEL[-1])
     names = {1: "sweep", 2: "sweep + BOS", 3: "sweep + BOS + retest", 4: "sweep + BOS + retest + FVG"}
-    return f"SMC tier {t}: {names[t]}, 1:{TIER_RR[t]:g}" + (f", stop {SMC_STOP}" if t >= 3 else "")
+    return (f"SMC tier {t}: {names[t]}, 1:{TIER_RR[t]:g}" + (f", stop {SMC_STOP}" if t >= 3 else "")
+            + f", {SMC_RULES} rules")
 
 
 def _candle_source() -> str:

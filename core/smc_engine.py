@@ -43,17 +43,28 @@ from utils.logger import setup_logger
 
 logger = setup_logger("smc")
 
-# Defaults = the best-evidenced variant (replay 6 Oct 2025 - 18 Dec 2026, main
-# strategy, fees incl.): tier 3 with the stop at the sweep extreme, +Rs4,095 on
-# 241 trades (halves +1,315 / +2,779) -- but the middle third lost -5,975 and
-# nearby settings swing from -8.6k to +11.8k: about break-even, NOT a proven
-# edge. Tight stops (as drawn in the reel) cost ~0.22R per trade in fees and
-# lose at every tier. Classic engine: -23,667. See scripts/replay/README.md.
-ENTRY_MODEL = os.getenv("ENTRY_MODEL", "smc3").strip().lower()
+# Defaults (owner, 20 Dec 2026: relaxed rules + tier 4) = the best variant on
+# the replay 6 Oct 2025 - 18 Dec 2026 (main strategy, fees incl.): tier 4,
+# relaxed rules, stop at the sweep extreme: +Rs19,214 on 157 trades, positive
+# in both halves and all three thirds. NOT proven: swing size 1 or 3 loses the
+# first half, 8 of 15 months lose, and without its 10 best trades it is
+# -Rs1,528. Tight stops (as drawn in the reel) cost ~0.22R per trade in fees.
+# Classic engine: -23,667. See scripts/replay/README.md.
+ENTRY_MODEL = os.getenv("ENTRY_MODEL", "smc4").strip().lower()
 if ENTRY_MODEL not in ("classic", "smc1", "smc2", "smc3", "smc4"):
-    logger.warning(f"ENTRY_MODEL={ENTRY_MODEL!r} not recognised — using smc3")
-    ENTRY_MODEL = "smc3"
+    logger.warning(f"ENTRY_MODEL={ENTRY_MODEL!r} not recognised — using smc4")
+    ENTRY_MODEL = "smc4"
 SMC_STOP = os.getenv("SMC_STOP", "sweep").strip().lower()
+# 2026-12-20 (owner): SMC_RULES=relaxed drops the numeric limits --
+#   * any trade beyond PDL/PDH is a sweep (no 0.2% minimum)
+#   * structure level = the last SWING high before the sweep (a candle whose
+#     high is above the 2 candles each side), not the 8-candle max
+#   * no BOS / retest time windows: a setup lives until it triggers or the
+#     day's levels reset at 05:30 IST
+#   * no cancel on a new low: a lower low simply becomes the new sweep and
+#     the setup restarts from it (structure = last swing high before it)
+# strict = the 19-Dec rules above (0.2%, 8 candles, 4 h windows, cancel).
+SMC_RULES = os.getenv("SMC_RULES", "relaxed").strip().lower()
 
 MIN_SWEEP_DEPTH_PCT = 0.002
 STRUCT_LOOKBACK = 8
@@ -61,7 +72,8 @@ BOS_WINDOW = 16
 RETEST_WINDOW = 16
 MIN_R_PCT = 0.002
 TIER_RR = {1: 2.0, 2: 2.0, 3: 3.0, 4: 3.0}
-HISTORY = 64
+HISTORY = 160          # > one trading day of 15m candles (relaxed setups can last all day)
+SWING = 2              # swing high = high above the SWING candles on each side
 CANDLE_MS = 900 * 1000
 
 
@@ -83,15 +95,33 @@ class _Side:
         self.sweep_t = self.bos_t = None     # candle times (ms): windows are measured in time,
         self.fvg = None                      # never by position in the rolling history
 
+    @staticmethod
+    def _swing_high(cs):
+        """High of the most recent swing high before the newest candle (its
+        right-hand neighbours may include the newest candle), or None."""
+        for k in range(len(cs) - 1 - SWING, SWING - 1, -1):
+            h = cs[k]["high"]
+            if all(h > cs[k + d]["high"] and h > cs[k - d]["high"] for d in range(1, SWING + 1)):
+                return h
+        return None
+
     def step(self, cs, level, tier):
         """cs: history (mirrored for shorts), newest last. Returns
         (entry, stop, (kind, *prices)) for a trade, else None."""
         c = cs[-1]
+        relaxed = SMC_RULES == "relaxed"
         age = lambda t0: (int(c["time"]) - int(t0)) // CANDLE_MS      # candles since t0
         if self.phase == "WAIT":
-            if c["low"] <= level * (1 - MIN_SWEEP_DEPTH_PCT) and len(cs) > STRUCT_LOOKBACK:
-                prior = cs[-1 - STRUCT_LOOKBACK:-1]
-                self.structure = max(x["high"] for x in prior)
+            if relaxed:
+                swept = c["low"] < level
+                structure = self._swing_high(cs) if swept else None
+                if swept and structure is None:
+                    return None                    # no swing high in memory yet
+            else:
+                swept = c["low"] <= level * (1 - MIN_SWEEP_DEPTH_PCT) and len(cs) > STRUCT_LOOKBACK
+                structure = max(x["high"] for x in cs[-1 - STRUCT_LOOKBACK:-1]) if swept else None
+            if swept:
+                self.structure = structure
                 self.sweep_low, self.sweep_t, self.phase = c["low"], c["time"], "SWEPT"
                 if tier == 1 and c["close"] > level:
                     self.reset()
@@ -101,7 +131,7 @@ class _Side:
             return None
 
         if self.phase == "SWEPT":
-            if age(self.sweep_t) > BOS_WINDOW:
+            if not relaxed and age(self.sweep_t) > BOS_WINDOW:
                 self.reset(); return None
             if tier == 1:
                 self.reset(); return None
@@ -112,7 +142,17 @@ class _Side:
             return None
 
         if self.phase == "BOS":
-            if age(self.bos_t) > RETEST_WINDOW or c["close"] < self.sweep_low:
+            if relaxed and c["low"] < self.sweep_low:
+                # deeper sweep: restart from the new low, structure = last swing high before it
+                structure = self._swing_high(cs)
+                if structure is None:
+                    self.reset(); return None
+                self.phase, self.structure, self.fvg = "SWEPT", structure, None
+                self.sweep_low, self.sweep_t = c["low"], c["time"]
+                if c["close"] > self.structure:
+                    return self._bos(cs, tier)
+                return None
+            if not relaxed and (age(self.bos_t) > RETEST_WINDOW or c["close"] < self.sweep_low):
                 self.reset(); return None
             if tier == 4:
                 if self.fvg is None:
@@ -138,7 +178,7 @@ class _Side:
             self.reset()
             return entry, stop, ("bos",)
         self.phase, self.bos_t, self.fvg = "BOS", cs[-1]["time"], None
-        start = next(k for k in range(len(cs)) if cs[k]["time"] >= self.sweep_t)
+        start = next((k for k in range(len(cs)) if cs[k]["time"] >= self.sweep_t), 0)
         for k in range(max(2, start), len(cs)):    # last bullish FVG in the BOS move
             if cs[k - 2]["high"] < cs[k]["low"]:
                 self.fvg = (cs[k - 2]["high"], cs[k]["low"])

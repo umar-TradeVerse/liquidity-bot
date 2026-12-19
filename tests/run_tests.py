@@ -1598,10 +1598,10 @@ def _smc_candles(retest):
     return cs
 
 
-def _smc_run(tier, candles, mirror=False, stop="tight"):
+def _smc_run(tier, candles, mirror=False, stop="tight", rules="strict"):
     import core.smc_engine as SE
     from core.smc_engine import SmcEngine
-    SE.SMC_STOP = stop
+    SE.SMC_STOP, SE.SMC_RULES = stop, rules
     from core.state import BotState, DailyLevel
     st = BotState(); st.levels["SOLUSD"] = DailyLevel(pdh=120.0, pdl=100.0)
     if mirror:   # same chart flipped around 110: PDH 120 <-> PDL 100, a SHORT setup
@@ -1655,8 +1655,9 @@ def smc_defaults_and_sweep_stop():
     import core.smc_engine as SE
     import importlib
     importlib.reload(SE)
-    check(SE.ENTRY_MODEL == "smc3" and SE.SMC_STOP == "sweep",
-          f"defaults: tier 3 with the stop at the sweep extreme (got {SE.ENTRY_MODEL}/{SE.SMC_STOP})")
+    check(SE.ENTRY_MODEL == "smc4" and SE.SMC_STOP == "sweep" and SE.SMC_RULES == "relaxed",
+          f"defaults: tier 4, relaxed rules, stop at the sweep extreme "
+          f"(got {SE.ENTRY_MODEL}/{SE.SMC_RULES}/{SE.SMC_STOP})")
     level_retest = {"open": 105.8, "high": 106, "low": 103.9, "close": 104.6}
     t3 = _smc_run(3, _smc_candles(level_retest), stop="sweep")
     check(len(t3) == 1 and t3[0][1].sl_price == 99.5, f"sweep stop = the sweep low 99.5 — {t3}")
@@ -1689,6 +1690,43 @@ def smc_windows_count_time_not_history_position():
     check(_smc_run(2, cs) == [], "a BOS after the 16-candle window must not trade")
     early = cs[:72] + [k(100.8, 106, 100.7, 105.8) | {"time": 73 * 900000}]
     check(len(_smc_run(2, early)) == 1, "a BOS inside the window still trades (history already full)")
+
+
+def _relaxed_candles(quiet=0, deeper=False):
+    """A long on PDL 100 that only RELAXED rules take: swing high 104.5 (candle 4),
+    a sweep just 0.05% below PDL, BOS close 105.0, retest of 104.5."""
+    k = lambda o, h, l, c: {"open": o, "high": h, "low": l, "close": c}
+    cs = [k(101, 101.5, 100.8, 101.3), k(101.3, 102, 101.1, 101.9), k(101.9, 103, 101.8, 102.8),
+          k(102.8, 103.6, 102.5, 103.4), k(103.4, 104.5, 103.2, 103.6),          # swing high 104.5
+          k(103.6, 103.8, 102.4, 102.6), k(102.6, 102.9, 101.6, 101.8), k(101.8, 102.0, 100.9, 101.1),
+          k(101.1, 101.3, 100.4, 100.6),
+          k(100.6, 100.8, 99.95, 100.3)]                                          # sweep: only 0.05%
+    cs += [k(100.3, 100.6, 100.1, 100.4) for _ in range(quiet)]                    # > 4 h of nothing
+    cs += [k(100.3, 101.5, 100.2, 101.4), k(101.4, 103.0, 101.3, 102.9),
+           k(102.9, 105.2, 102.6, 105.0)]                                         # BOS above 104.5
+    if deeper:                                                                    # new low after BOS
+        cs += [k(105.0, 105.1, 99.7, 100.2), k(100.2, 103.0, 100.1, 102.9), k(102.9, 105.0, 102.7, 104.9)]
+    cs += [k(105.0, 105.3, 104.3, 104.8)]                                         # retest of 104.5
+    for i, c in enumerate(cs):
+        c["time"] = (i + 1) * 900000
+    return cs
+
+
+@test
+def smc_relaxed_rules():
+    r = _smc_run(3, _relaxed_candles(), stop="sweep", rules="relaxed")
+    check(len(r) == 1 and r[0][1].entry_price == 104.8 and r[0][1].sl_price == 99.95,
+          f"relaxed: a 0.05% sweep counts, structure = swing high 104.5, retest entry — {r}")
+    check(_smc_run(3, _relaxed_candles(), stop="sweep", rules="strict") == [],
+          "strict: the same 0.05% sweep is below the 0.2% minimum, no trade")
+    r = _smc_run(3, _relaxed_candles(quiet=20), stop="sweep", rules="relaxed")
+    check(len(r) == 1, f"relaxed: no time window — BOS 20+ candles after the sweep still trades — {r}")
+    r = _smc_run(3, _relaxed_candles(deeper=True), stop="sweep", rules="relaxed")
+    check(len(r) == 1 and r[0][1].sl_price == 99.7 and r[0][1].entry_price == 104.8,
+          f"relaxed: a lower low after the BOS restarts the setup from it (stop 99.7), no cancel — {r}")
+    s = _smc_run(3, _relaxed_candles(), mirror=True, stop="sweep", rules="relaxed")
+    check(len(s) == 1 and s[0][1].side == "SELL" and abs(s[0][1].sl_price - 120.05) < 1e-9,
+          f"relaxed short mirrors the long — {s}")
 
 
 # ── runner ─────────────────────────────────────────────────────────────
